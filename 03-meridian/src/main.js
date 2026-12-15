@@ -20,6 +20,7 @@ import { SHICHEN, ELEMENTS, dutyIndex, centerHour, hourAngle, angleToDirection }
 import { BodySolver, JOINT_NAMES, fakeHandJoints } from './body.js';
 import { Figure, getRingTexture } from './figure.js';
 import { Lijiang } from './lijiang.js';
+import { Ambience } from './ambience.js';
 import { Dial, Label, PointLabel, loadFont, fontArrived } from './dial.js';
 import { ACUPOINTS } from './acupoints.js';
 
@@ -37,6 +38,12 @@ const CONFIG = {
   desktopTurnSpeed: 1.2, // 桌面預覽：按著方向鍵時每秒轉多少（弧度）
   musicFile: './assets/music.mp3', // 背景音樂檔（放在 03-meridian/assets/ 裡）。沒有這個檔就安靜無聲
   musicVolume: 0.5, //      音樂音量（0–1）
+  ambienceVolume: 0.6, //   環境音（水聲、風聲、鳥叫、雨聲）的音量（0–1）。0 ＝關掉。各種聲音的比例在 ambience.js 最上面
+  // 煙雨：每位觀眾進來後，過 rainFirst 秒下第一場雨，每場下 rainLasts 秒，之後每隔 rainEvery 秒再下一場
+  rainFirst: 75, //         第一場雨在第幾秒。設成 0 ＝永遠不下雨
+  rainLasts: 50, //         一場雨下多久（秒）
+  rainEvery: 200, //        兩場雨的開頭隔多久（秒）。要比 rainLasts 大，不然會變成一直下
+  rainFade: 7, //           雨從沒有到下滿（或從下滿到停）要幾秒
 };
 
 await loadFont(); // 先把楷體載好，等一下畫時辰盤和文字牌才會用到它
@@ -66,6 +73,13 @@ fontArrived.then(
   },
   () => {}, // 字型載不到：維持系統的字
 );
+
+// 天氣。rain：0 沒下雨 → 1 下雨；clock：這位觀眾進來幾秒了；forced：null ＝照時間表，0 或 1 ＝強制不下／下
+// 網址加 ?rain ＝一直下雨，?rain=0 ＝永遠不下；桌面預覽按 R 可以切換
+const weather = { rain: 0, clock: 0, forced: null };
+const rainParam = new URLSearchParams(location.search).get('rain');
+if (rainParam !== null) weather.forced = rainParam === '0' ? 0 : 1;
+const ambience = new Ambience({ volume: CONFIG.ambienceVolume });
 
 // ───────── 人 ─────────
 const body = new BodySolver({ minStandEye: CONFIG.minStandEye });
@@ -281,8 +295,14 @@ function update(dt, pose, useHands) {
   if (!renderer.xr.isPresenting) placeDesktopCamera();
   placePointLabel(renderer.xr.isPresenting ? pose.head.position : camera.position);
 
-  // 天
-  sky.update(state.hours, dt);
+  // 天（含天氣：時間到了就下一場雨）
+  weather.clock += dt;
+  const sinceFirst = weather.clock - CONFIG.rainFirst;
+  const raining = CONFIG.rainFirst > 0 && sinceFirst >= 0 && sinceFirst % CONFIG.rainEvery < CONFIG.rainLasts;
+  const wanted = weather.forced ?? (raining ? 1 : 0);
+  weather.rain = THREE.MathUtils.clamp(weather.rain + Math.sign(wanted - weather.rain) * (dt / CONFIG.rainFade), 0, 1);
+  sky.update(state.hours, dt, weather.rain);
+  ambience.update({ day: 1 - sky.night, rain: weather.rain, hours: state.hours }, dt);
   // 白天背景很亮：把鏡中人和你自己的身體墊上一層墨色，經絡的光才看得清楚
   figure.setDaylight(1 - sky.night);
   selfFigure.setDaylight(1 - sky.night);
@@ -455,6 +475,7 @@ window.addEventListener('resize', () => {
 const TURN_KEYS = { ArrowLeft: -1, a: -1, A: -1, ArrowRight: 1, d: 1, D: 1 };
 window.addEventListener('keydown', (event) => {
   if (event.key in TURN_KEYS) desk.turn = TURN_KEYS[event.key];
+  if (event.key === 'r' || event.key === 'R') weather.forced = weather.rain > 0.5 ? 0 : 1; // R：下雨／放晴
 });
 window.addEventListener('keyup', (event) => {
   if (TURN_KEYS[event.key] === desk.turn) desk.turn = 0;
@@ -518,11 +539,22 @@ if (poster !== null) {
 const music = new Audio(CONFIG.musicFile);
 music.loop = true;
 music.volume = CONFIG.musicVolume;
-const startMusic = () => music.play().catch(() => {}); // 沒有檔案、或還不能出聲，就算了
+// 音樂和環境音（水聲、風聲那些，見 ambience.js）一起開始、一起暫停
+const startMusic = () => {
+  music.play().catch(() => {}); // 沒有檔案、或還不能出聲，就算了
+  if (CONFIG.ambienceVolume > 0) ambience.start();
+};
 window.addEventListener('pointerdown', startMusic, { once: true });
 window.addEventListener('keydown', startMusic, { once: true });
-renderer.xr.addEventListener('sessionstart', startMusic);
-renderer.xr.addEventListener('sessionend', () => music.pause());
+renderer.xr.addEventListener('sessionstart', () => {
+  startMusic();
+  weather.clock = 0; // 每位觀眾進來都從頭算，第一場雨才會在同一個時間點來
+  weather.rain = 0;
+});
+renderer.xr.addEventListener('sessionend', () => {
+  music.pause();
+  ambience.stop();
+});
 
 // ───────── 除錯與測試 ─────────
 // 在瀏覽器 console 打 __app 可以看內部狀態。
@@ -538,6 +570,8 @@ window.__app = {
   self: selfFigure.world,
   figureObject: figure, //  完整的 Figure 物件（lit 亮著的經絡、acupoints 穴道清單）
   selfObject: selfFigure,
+  weather, //               天氣：weather.rain（0–1）、weather.forced（null 照時間表／0 不下／1 下）
+  ambience, //              環境音
   sky, //                   周圍的山水：sky.night（0 白天 → 1 深夜）、sky.sunElevation、sky.moonElevation、sky.lite
   label,
   pointLabel,

@@ -28,6 +28,18 @@ export async function loadFont() {
   }
 }
 
+// ───────── 時辰盤的配色：整個盤統一成「墨色的底、米白的字」，只有當值的那一格亮成金色 ─────────
+const DIAL_LOOK = {
+  base: 'rgba(14, 17, 20, 0.8)', //         盤面的底色
+  line: 'rgba(232, 221, 192, 0.38)', //     格線和外圈
+  text: 'rgba(238, 230, 208, 0.94)', //     時辰的大字（子、丑、寅……）
+  sub: 'rgba(238, 230, 208, 0.74)', //      經絡的名字
+  range: 'rgba(238, 230, 208, 0.52)', //    幾點到幾點
+  active: 0xd9a441, //                      當值那一格的顏色（金）
+  activeText: '#fffaf0', //                 當值那一格的字
+  elementColors: false, //                  改成 true ＝每個時辰改回用自己的五行顏色（綠、紅、黃、白、藍）
+};
+
 // ════════════ 時辰盤 ════════════
 // 方位：午在正前方（-z，鏡中人那一側），子在正後方，從上往下看順時針排列（卯在左、酉在右）
 export class Dial {
@@ -80,14 +92,15 @@ export class Dial {
     ctx.clearRect(0, 0, SIZE, SIZE);
 
     // 底：深色半透明的圓
-    ctx.fillStyle = 'rgba(6, 8, 28, 0.78)';
+    ctx.fillStyle = DIAL_LOOK.base;
     ctx.beginPath();
     ctx.arc(c, c, R, 0, Math.PI * 2);
     ctx.fill();
 
     for (let i = 0; i < 12; i++) {
       const entry = SHICHEN[i];
-      const color = ELEMENTS[entry.element].color;
+      const own = DIAL_LOOK.elementColors; // 要不要用各自的五行顏色
+      const color = own ? ELEMENTS[entry.element].color : DIAL_LOOK.active;
       // canvas 的角度是從「右邊」開始順時針算，而我們的 0 度是「上面」，所以要減 90 度
       const middle = sectorAngle(i) - Math.PI / 2;
       const from = middle - Math.PI / 12;
@@ -101,12 +114,12 @@ export class Dial {
       if (i === this.active) {
         ctx.fillStyle = cssColor(color, 0.5);
         ctx.fill();
-      } else {
+      } else if (own) {
         ctx.fillStyle = cssColor(color, 0.07);
         ctx.fill();
       }
       ctx.lineWidth = i === this.active ? 7 : 2;
-      ctx.strokeStyle = i === this.active ? cssColor(color, 1) : 'rgba(170, 190, 255, 0.4)';
+      ctx.strokeStyle = i === this.active ? cssColor(color, 1) : DIAL_LOOK.line;
       ctx.stroke();
 
       // 這一格的字：轉到「字的上方朝外」，站在圓心往外看才是正的
@@ -115,14 +128,14 @@ export class Dial {
       ctx.rotate(middle + Math.PI / 2);
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillStyle = i === this.active ? '#ffffff' : cssColor(color, 0.95);
+      ctx.fillStyle = i === this.active ? DIAL_LOOK.activeText : own ? cssColor(color, 0.95) : DIAL_LOOK.text;
       ctx.font = `700 78px ${FONT}`;
       ctx.fillText(entry.branch, 0, 0);
-      ctx.fillStyle = i === this.active ? '#ffffff' : 'rgba(225, 232, 255, 0.85)';
+      ctx.fillStyle = i === this.active ? DIAL_LOOK.activeText : DIAL_LOOK.sub;
       ctx.font = `600 34px ${FONT}`;
       ctx.fillText(entry.meridian, 0, 78);
       ctx.font = `400 26px ${FONT}`;
-      ctx.fillStyle = 'rgba(200, 210, 245, 0.7)';
+      ctx.fillStyle = i === this.active ? DIAL_LOOK.activeText : DIAL_LOOK.range;
       ctx.fillText(entry.range, 0, 124);
       ctx.restore();
     }
@@ -130,7 +143,7 @@ export class Dial {
     // 中間的圓：你站的地方
     ctx.beginPath();
     ctx.arc(c, c, inner, 0, Math.PI * 2);
-    ctx.strokeStyle = 'rgba(200, 215, 255, 0.7)';
+    ctx.strokeStyle = DIAL_LOOK.line;
     ctx.lineWidth = 3;
     ctx.stroke();
     ctx.beginPath();

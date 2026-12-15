@@ -7,10 +7,15 @@
 //   4. 天空：地平線到頭頂的漸層、太陽、月亮、星星、薄雲
 //   5. 江面：把山和天空上下顛倒再畫一次當倒影，再用水波把它搖一搖
 //   6. 十二時辰：每個時辰一組光線顏色，時間在它們之間慢慢變
+//   7. 山的影子：事先算好「太陽在每個方位時，哪些地方被山擋住」，存成一疊圖（見 Lijiang 裡的 shadow）
+//   8. 煙雨：下雨時天變灰、霧變濃、水面多出一圈圈雨點漣漪（雨絲本身在 air.js）
+//   9. 江邊的樹和竹叢在 trees.js；螢火蟲、白鷺、雨絲在 air.js
 // 太陽和月亮永遠在「現在這個時辰」的方位上（也就是你面向的那一邊）：
 //   卯時太陽從地平線升起 → 午時最高 → 酉時落下；月亮相反，酉時升起、子時最高、卯時落下。
 import * as THREE from 'three';
 import { hourAngle, angleToDirection } from './data.js';
+import { createTrees } from './trees.js';
+import { Air } from './air.js';
 
 // ───────── 外觀：想改什麼先改這裡 ─────────
 const LOOK = {
@@ -21,7 +26,21 @@ const LOOK = {
   platformRadius: 4, //   石台的半徑（公尺）。地上的時辰盤和鏡中人都要站得下
   sunMaxElevation: 38, // 太陽（月亮）升到最高時的仰角（度）。0 ＝地平線，90 ＝正頭頂
   reflectionScale: 0.5, // 倒影用幾分之幾的解析度畫（越小越省，但倒影越糊）
-  liteReflection: 384, //  輕量版倒影的寬度上限（像素）
+  liteReflection: 384, // 輕量版倒影的寬度上限（像素）
+  // 山的影子
+  shadowSize: 384, //         一張影子圖一邊幾格（越大影子的邊越清楚，但開場要算比較久）
+  liteShadowSize: 256, //     輕量版
+  shadowLayers: 48, //        一天切成幾張影子圖（48 ＝每半小時一張）
+  liteShadowLayers: 24,
+  shadowMinElevation: 5, //   日月再低也當作至少這麼高（度），不然整片大地都在影子裡
+  shadowSoft: 0.05, //        影子邊緣有多柔（越大越柔）
+  // 樹、螢火蟲、雨絲各幾個（lite 開頭的是輕量版）。它們的大小、顏色、飛多高那些外觀設定在 trees.js 和 air.js 最上面
+  trees: 9000,
+  liteTrees: 3500,
+  fireflies: 170,
+  liteFireflies: 90,
+  rainDrops: 1800,
+  liteRainDrops: 800,
 };
 
 // 十二時辰的光線。顏色都是「這個時辰正中間」的樣子，中間的時間會自動混色。
@@ -181,7 +200,8 @@ function buildHeights(N) {
 
 // ───────── 著色器（在顯示卡上跑的小程式）共用的片段：雜訊、天空、霧 ─────────
 const COMMON = /* glsl */ `
-  uniform float uTime, uGlow, uNight, uHazeDensity, uMistAmount, uMistHeight, uWaterY, uMirror, uSunVisible, uMoonVisible;
+  uniform float uTime, uGlow, uNight, uHazeDensity, uMistAmount, uMistHeight, uWaterY, uMirror, uSunVisible, uMoonVisible, uRain, uShadowOn, uShadowLayer, uShadowLayers;
+  uniform sampler2DArray uShadowMap;
   uniform vec3 uSunDir, uMoonDir, uLightDir, uLightColor, uAmbient, uZenith, uHorizon, uHazeColor, uGlowColor, uCloudColor, uWaterColor;
   float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
   float noise(vec2 p) {
@@ -209,7 +229,20 @@ const COMMON = /* glsl */ `
     color += vec3(0.55, 0.62, 0.80) * (pow(toMoon, 300.0) * 0.5 + pow(toMoon, 30.0) * 0.08) * uMoonVisible;
     // 地平線以下就是霧的顏色
     vec3 fogColor = mix(uHazeColor, uGlowColor, pow(toSun, 5.0) * uGlow);
-    return mix(fogColor, color, smoothstep(-0.01, 0.16, dir.y) * 0.9 + 0.1 * step(0.0, dir.y));
+    color = mix(fogColor, color, smoothstep(-0.01, 0.16, dir.y) * 0.9 + 0.1 * step(0.0, dir.y));
+    // 下雨：整片天變成灰濛濛的
+    vec3 overcast = mix(uHazeColor, vec3(dot(uHazeColor, vec3(0.333))), 0.5) * 0.9;
+    return mix(color, overcast, uRain * 0.82);
+  }
+  // 這個地方照不照得到太陽（或月亮）：1 ＝照得到，0 ＝在山的影子裡。
+  // 影子是事先算好的一疊圖（一天好幾張），這裡取「現在這個時間」前後兩張混在一起
+  float sunlit(vec3 world) {
+    if (uShadowOn < 0.5) return 1.0;
+    vec2 uv = world.xz / ${LOOK.worldSize.toFixed(1)} + 0.5;
+    float layer = floor(uShadowLayer);
+    float before = texture(uShadowMap, vec3(uv, layer)).r;
+    float after = texture(uShadowMap, vec3(uv, mod(layer + 1.0, uShadowLayers))).r;
+    return mix(before, after, fract(uShadowLayer));
   }
   // 一段路上累積了多少江霧：從高度 a 走到高度 b，路長 len。霧越靠近水面越濃
   float mistAlong(float a, float b, float len) {
@@ -294,6 +327,7 @@ const TERRAIN_VERTEX = /* glsl */ `
   varying vec3 vNormal;
   #ifdef LITE
     varying vec3 vColor;
+    varying float vShade;
     ${COMMON}
     ${TERRAIN_COLOR}
   #endif
@@ -303,6 +337,7 @@ const TERRAIN_VERTEX = /* glsl */ `
     vNormal = normal;
     #ifdef LITE
       vColor = terrainColor(world.xyz, normalize(normal), distance(world.xyz, cameraPosition));
+      vShade = sunlit(world.xyz);
     #endif
     gl_Position = projectionMatrix * viewMatrix * world;
   }
@@ -313,6 +348,7 @@ const TERRAIN_FRAGMENT = /* glsl */ `
   ${COMMON}
   #ifdef LITE
     varying vec3 vColor;
+    varying float vShade;
   #else
     ${TERRAIN_COLOR}
   #endif
@@ -322,10 +358,12 @@ const TERRAIN_FRAGMENT = /* glsl */ `
     #ifdef LITE
       // 輕量版：顏色在每個頂點算好了，這裡只加一點深淺變化
       vec3 color = vColor * (0.86 + 0.28 * noise(vWorld.xz * 0.19));
+      float shade = vShade;
     #else
       vec3 color = terrainColor(vWorld, n, distance(vWorld, cameraPosition));
+      float shade = sunlit(vWorld);
     #endif
-    float sun = max(dot(n, uLightDir), 0.0);
+    float sun = max(dot(n, uLightDir), 0.0) * shade; // 在山的影子裡就照不到直射光，只剩天光
     vec3 lit = color * (uAmbient + uLightColor * sun * 1.6);
     gl_FragColor = vec4(haze(lit, vWorld), 1.0);
     #include <colorspace_fragment>
@@ -347,7 +385,8 @@ const PLATFORM_FRAGMENT = /* glsl */ `
     color *= 1.0 - 0.4 * seam * top;
     float wet = (1.0 - smoothstep(0.0, 0.35, h)) * (1.0 - top);
     color = mix(color, vec3(0.07, 0.10, 0.06), wet * 0.7);
-    float sun = max(dot(n, uLightDir), 0.0);
+    color *= 1.0 - 0.22 * uRain; // 下雨：石頭濕了，顏色變深
+    float sun = max(dot(n, uLightDir), 0.0) * sunlit(vWorld);
     vec3 lit = color * (uAmbient + uLightColor * sun * 1.6);
     gl_FragColor = vec4(haze(lit, vWorld), 1.0);
     #include <colorspace_fragment>
@@ -394,6 +433,14 @@ const WATER_FRAGMENT = /* glsl */ `
       return fbm(p * 0.05 + vec2(uTime * 0.035, uTime * 0.02)) + 0.5 * fbm(p * 0.17 - vec2(uTime * 0.05, -uTime * 0.04));
     #endif
   }
+  // 雨點打在水面上的一圈圈漣漪：把水面切成一格一格，每格有一個不斷往外擴散的圓
+  float rainRing(vec2 p) {
+    vec2 cell = floor(p);
+    vec2 inCell = fract(p) - 0.5 - (vec2(hash(cell + 7.0), hash(cell + 13.0)) - 0.5) * 0.5;
+    float age = fract(uTime * 0.8 + hash(cell)); //                    0 剛落下 → 1 散掉了
+    float edge = abs(length(inCell) - age * 0.42); //                  離那一圈有多遠
+    return smoothstep(0.035, 0.0, edge) * (1.0 - age);
+  }
   void main() {
     vec3 view = cameraPosition - vWorld;
     float dist = length(view);
@@ -403,6 +450,12 @@ const WATER_FRAGMENT = /* glsl */ `
     float calm = 1.0 / (1.0 + dist * 0.0035); // 遠處的水波看不出來
     float here = ripple(vWorld.xz);
     vec2 wave = vec2(ripple(vWorld.xz + vec2(e, 0.0)) - here, ripple(vWorld.xz + vec2(0.0, e)) - here) * 2.0 * calm;
+    float rings = 0.0;
+    if (uRain > 0.01) {
+      // 只有近處看得出一圈一圈；遠處的雨點太小，改成整片水面變得比較霧
+      rings = (rainRing(vWorld.xz * 0.9) + rainRing(vWorld.xz * 1.7 + 4.3)) * uRain * (1.0 - smoothstep(18.0, 70.0, dist));
+      wave += vec2(rings) * 0.35;
+    }
     vec3 n = normalize(vec3(wave.x * 5.0, 1.0, wave.y * 5.0));
     vec3 mirrored;
     if (uReflectionOn > 0.5) {
@@ -417,10 +470,18 @@ const WATER_FRAGMENT = /* glsl */ `
     }
     // 正著往下看：看到水的顏色；斜斜看過去：幾乎全是倒影
     float fresnel = 0.30 + 0.70 * pow(1.0 - max(view.y, 0.0), 4.0);
-    vec3 color = mix(uWaterColor * (uAmbient + uLightColor * 0.4), mirrored * 0.94, fresnel);
+    #ifdef LITE
+      float shade = 1.0; // 輕量版：水面不算山的影子（江面佔畫面很大一塊，每個點多查兩次圖不划算）
+    #else
+      float shade = sunlit(vWorld);
+    #endif
+    vec3 color = mix(uWaterColor * (uAmbient + uLightColor * 0.4 * shade), mirrored * 0.94, fresnel);
+    // 下雨時遠處的倒影被雨點打糊，往霧的顏色靠
+    color = mix(color, uHazeColor * 0.85, uRain * 0.35 * smoothstep(20.0, 400.0, dist));
+    color += rings * 0.07 * (uAmbient + uLightColor);
     // 波光：太陽（或月亮）在水面上碎成一片亮點
     float glint = pow(max(dot(reflect(-view, n), uLightDir), 0.0), 240.0);
-    color += uLightColor * glint * 0.7;
+    color += uLightColor * glint * 0.7 * shade;
     gl_FragColor = vec4(haze(color, vWorld), 1.0);
     #include <colorspace_fragment>
   }
@@ -443,6 +504,7 @@ export class Lijiang {
     this.sunElevation = 0;
     this.moonElevation = 0;
 
+    this.rain = 0; //         0 沒下雨 → 1 下雨
     this.reflections = []; // 倒影圖：電腦上一張；戴頭盔時左右眼各一張
     this.views = []; //       這一格的倒影是替哪幾台相機畫的
     const U = (this.uniforms = {
@@ -469,9 +531,15 @@ export class Lijiang {
       uMirror: { value: 1 }, //           1 ＝正常畫；-1 ＝正在畫倒影
       uReflection: { value: null },
       uReflectionOn: { value: reflect ? 1 : 0 },
+      uRain: { value: 0 }, //             0 沒下雨 → 1 下雨
+      uShadowMap: { value: null }, //     山的影子圖（一疊）
+      uShadowOn: { value: 1 },
+      uShadowLayer: { value: 0 }, //      現在的時間落在第幾張影子圖（帶小數：在兩張之間）
+      uShadowLayers: { value: 1 },
     });
+    const defines = lite ? { OCTAVES: 3, LITE: 1 } : { OCTAVES: 4 };
     const material = (vertexShader, fragmentShader, options = {}) =>
-      new THREE.ShaderMaterial({ uniforms: U, defines: lite ? { OCTAVES: 3, LITE: 1 } : { OCTAVES: 4 }, vertexShader, fragmentShader, ...options });
+      new THREE.ShaderMaterial({ uniforms: U, defines, vertexShader, fragmentShader, ...options });
 
     // 畫的順序是「由近到遠」：石台 → 山 → 江面 → 天空。後面的只需要畫沒被前面擋住的地方，比較省
     // 天空：一顆把你包在裡面的球
@@ -487,6 +555,8 @@ export class Lijiang {
     // 地形：把高度圖拉成立體的山
     const N = lite ? LOOK.liteGrid : LOOK.grid;
     const heights = buildHeights(N);
+    this.heights = heights;
+    this.grid = N;
     const geometry = new THREE.PlaneGeometry(W, W, N - 1, N - 1).rotateX(-Math.PI / 2);
     const position = geometry.getAttribute('position');
     for (let i = 0; i < position.count; i++) position.setY(i, heights[i]);
@@ -507,6 +577,31 @@ export class Lijiang {
     this.sky.layers.enable(MIRROR_LAYER);
     this.terrain.layers.enable(MIRROR_LAYER);
 
+    // 山的影子、江邊的樹、空中的小東西
+    this.setupShadows();
+    this.trees = createTrees({
+      count: lite ? LOOK.liteTrees : LOOK.trees,
+      heightAt: (x, z) => this.heightAt(x, z),
+      riverX,
+      noise: fbm2,
+      waterY: WATER_Y,
+      uniforms: U,
+      defines,
+      common: COMMON,
+    });
+    this.trees.renderOrder = -8.5; // 畫在山的後面、江面的前面
+    if (!lite) this.trees.layers.enable(MIRROR_LAYER); // 完整版：樹也有倒影
+    scene.add(this.trees);
+    this.air = new Air(scene, {
+      uniforms: U,
+      defines,
+      common: COMMON,
+      lite,
+      floorY: FLOOR_Y,
+      waterY: WATER_Y,
+      counts: { fireflies: lite ? LOOK.liteFireflies : LOOK.fireflies, rainDrops: lite ? LOOK.liteRainDrops : LOOK.rainDrops },
+    });
+
     // 倒影：用一台「對水面鏡射的相機」把山和天空畫到一張圖上，江面再拿這張圖來貼（見下面的 prepare）
     this.mirrorCamera = new THREE.PerspectiveCamera();
     this.mirrorCamera.matrixAutoUpdate = false;
@@ -525,10 +620,15 @@ export class Lijiang {
   // 每一格在畫正式畫面「之前」呼叫一次：先把倒影畫好。
   // （一定要在之前畫完：頭盔的顯示晶片很怕畫到一半跑去畫別張圖，會慢非常多）
   prepare(renderer, scene, camera) {
-    if (!this.reflect) return;
     const U = this.uniforms;
     const xr = renderer.xr;
     const presenting = xr.isPresenting;
+    // 螢火蟲的光點要知道畫面有幾個像素高，才算得出該畫多大
+    if (presenting) _size.set(0, xr.getCamera().cameras[0]?.viewport.w ?? 1000);
+    else renderer.getDrawingBufferSize(_size);
+    this.air.update(this.night, this.rain, _size.y);
+    this.workOnShadows(presenting ? 2.5 : 6); // 影子圖還沒算完的話，每一格撥幾毫秒繼續算
+    if (!this.reflect) return;
     // 戴頭盔時左右眼各一台相機；電腦上就是那一台
     this.views = presenting ? xr.getCamera().cameras : [camera];
     if (!presenting) camera.updateMatrixWorld();
@@ -563,19 +663,126 @@ export class Lijiang {
     renderer.setRenderTarget(target);
   }
 
-  // hours：世界時間（0–24）；dt：離上一格過了幾秒（讓雲和水波動起來）
-  update(hours, dt = 0) {
+  // 高度圖上 (x, z) 這個位置的地有多高（在格子之間就取附近四格的平均）
+  heightAt(x, z) {
+    const N = this.grid;
+    const fx = THREE.MathUtils.clamp((x / LOOK.worldSize + 0.5) * (N - 1), 0, N - 1.001);
+    const fz = THREE.MathUtils.clamp((z / LOOK.worldSize + 0.5) * (N - 1), 0, N - 1.001);
+    const ix = Math.floor(fx);
+    const iz = Math.floor(fz);
+    const k = iz * N + ix;
+    const H = this.heights;
+    return lerp(lerp(H[k], H[k + 1], fx - ix), lerp(H[k + N], H[k + N + 1], fx - ix), fz - iz);
+  }
+
+  // ───────── 山的影子 ─────────
+  // 做法：一天切成好幾個時刻，每個時刻算一張「影子圖」——圖上每一格記著那塊地照不照得到光。
+  // 怎麼算一格：從那塊地往太陽的方向一步一步走出去，如果路上有山比「光線這時候的高度」還高，就是被擋住了。
+  // 地形不會動，所以每張只要算一次。全部算完要一點時間，所以分散在很多格畫面裡慢慢算（workOnShadows），
+  // 先算現在這個時間附近的；還沒算到的那幾張先當作「沒有影子」。
+  setupShadows() {
+    const S = (this.shadowSize = this.lite ? LOOK.liteShadowSize : LOOK.shadowSize);
+    const layers = (this.shadowLayers = this.lite ? LOOK.liteShadowLayers : LOOK.shadowLayers);
+    // 把高度圖縮成跟影子圖一樣大（水面以下當作水面：江面也會被山的影子蓋到）
+    const low = (this.shadowHeights = new Float32Array(S * S));
+    let highest = 0;
+    for (let iz = 0; iz < S; iz++) {
+      for (let ix = 0; ix < S; ix++) {
+        const h = Math.max(this.heightAt((ix / (S - 1) - 0.5) * LOOK.worldSize, (iz / (S - 1) - 0.5) * LOOK.worldSize), WATER_Y);
+        low[iz * S + ix] = h;
+        highest = Math.max(highest, h);
+      }
+    }
+    this.shadowTop = highest;
+    this.shadowData = new Uint8Array(S * S * layers).fill(255); // 255 ＝照得到
+    const map = new THREE.DataArrayTexture(this.shadowData, S, S, layers);
+    map.format = THREE.RedFormat;
+    map.type = THREE.UnsignedByteType;
+    map.minFilter = map.magFilter = THREE.LinearFilter;
+    map.needsUpdate = true;
+    this.shadowMap = map;
+    this.uniforms.uShadowMap.value = map;
+    this.uniforms.uShadowLayers.value = layers;
+    this.shadowDone = new Array(layers).fill(false);
+    this.shadowJob = null; // 正在算哪一張、算到第幾列
+    this.shadowsReady = false;
+  }
+
+  // 繼續算影子圖，最多花 budget 毫秒就先停，下一格再接著算
+  workOnShadows(budget) {
+    if (this.shadowsReady) return;
+    const S = this.shadowSize;
+    const layers = this.shadowLayers;
+    const heights = this.shadowHeights;
+    const cell = LOOK.worldSize / (S - 1); // 影子圖一格是幾公尺
+    const start = performance.now();
+    while (performance.now() - start < budget) {
+      if (!this.shadowJob) {
+        // 挑下一張：離現在的時間最近、還沒算過的
+        const now = this.uniforms.uShadowLayer.value;
+        let best = -1;
+        let bestGap = Infinity;
+        for (let i = 0; i < layers; i++) {
+          if (this.shadowDone[i]) continue;
+          const gap = Math.min(Math.abs(i - now), layers - Math.abs(i - now)) - (i >= now ? 0.25 : 0); // 一樣近的話先算後面那張
+          if (gap < bestGap) [best, bestGap] = [i, gap];
+        }
+        if (best < 0) {
+          this.shadowsReady = true;
+          return;
+        }
+        // 這一張代表幾點：光從哪個方位來、有多高
+        const hours = (best / layers) * 24;
+        const [dx, dz] = angleToDirection(hourAngle(hours));
+        const elevation = Math.max(Math.abs(Math.sin(((hours - 6) / 12) * Math.PI)) * LOOK.sunMaxElevation, LOOK.shadowMinElevation);
+        this.shadowJob = { layer: best, row: 0, dx, dz, rise: Math.tan(THREE.MathUtils.degToRad(elevation)) * cell };
+      }
+      const job = this.shadowJob;
+      const out = job.layer * S * S;
+      // 一次算一整列
+      for (let ix = 0, iz = job.row; ix < S; ix++) {
+        const from = heights[iz * S + ix] + 1.5;
+        let blocked = 0;
+        for (let step = 1; step < 96; step++) {
+          const ray = from + job.rise * step; // 光線走到這一步時的高度
+          if (ray > this.shadowTop) break; //    已經比最高的山還高，不可能再被擋
+          const px = Math.round(ix + job.dx * step);
+          const pz = Math.round(iz + job.dz * step);
+          if (px < 0 || pz < 0 || px >= S || pz >= S) break;
+          const over = (heights[pz * S + px] - ray) / (step * cell * LOOK.shadowSoft); // 山比光線高出多少（剛好擦過＝影子的邊，比較淡）
+          if (over > blocked) {
+            blocked = over;
+            if (blocked >= 1) break;
+          }
+        }
+        this.shadowData[out + iz * S + ix] = 255 * (1 - Math.min(blocked, 1));
+      }
+      if (++job.row >= S) {
+        this.shadowDone[job.layer] = true;
+        this.shadowMap.addLayerUpdate(job.layer); // 只把剛算好的這一張送進顯示卡
+        this.shadowMap.needsUpdate = true;
+        this.shadowJob = null;
+      }
+    }
+  }
+
+  // hours：世界時間（0–24）；dt：離上一格過了幾秒（讓雲和水波動起來）；rain：0 沒下雨 → 1 下雨
+  update(hours, dt = 0, rain = 0) {
     const U = this.uniforms;
     U.uTime.value += dt;
     hours = ((hours % 24) + 24) % 24;
+    this.rain = rain;
+    U.uRain.value = rain;
+    U.uShadowLayer.value = (hours / 24) * this.shadowLayers;
     // 現在落在哪兩個時辰之間
     const at = hours / 2;
     const from = LIGHTS[Math.floor(at) % 12];
     const to = LIGHTS[(Math.floor(at) + 1) % 12];
     const t = smoothstep(at % 1, 0, 1);
     for (const [key, uniform] of Object.entries(COLOR_KEYS)) U[uniform].value.copy(_a.set(from[key])).lerp(_b.set(to[key]), t);
-    U.uMistAmount.value = lerp(from.mist, to.mist, t);
-    U.uHazeDensity.value = 0.00013 * lerp(from.far, to.far, t);
+    // 下雨：江霧更濃、遠山更淡（煙雨灕江）
+    U.uMistAmount.value = lerp(from.mist, to.mist, t) * (1 + 1.5 * rain);
+    U.uHazeDensity.value = 0.00013 * lerp(from.far, to.far, t) * (1 + 2.4 * rain);
 
     // 太陽有多高：-1（子時，在腳下最深處）→ 0（卯、酉，地平線）→ 1（午時，最高）
     const height = Math.sin(((hours - 6) / 12) * Math.PI);
@@ -589,12 +796,12 @@ export class Lijiang {
     const sunUp = height > 0;
     U.uLightDir.value.copy(sunUp ? U.uSunDir.value : U.uMoonDir.value);
     // 日月剛好在地平線時，直射光淡到沒有，所以換太陽／月亮當光源的那一刻看不出來
-    const strength = smoothstep(Math.abs(height), 0.0, 0.22) * (sunUp ? 1 : 0.38);
+    const strength = smoothstep(Math.abs(height), 0.0, 0.22) * (sunUp ? 1 : 0.38) * (1 - 0.65 * rain); // 下雨時雲把直射光擋掉大半
     U.uLightColor.value.copy(_a.set(from.light)).lerp(_b.set(to.light), t).multiplyScalar(strength);
     this.night = 1 - smoothstep(height, -0.25, 0.05);
     U.uNight.value = this.night;
-    U.uSunVisible.value = smoothstep(height, -0.12, 0.0);
-    U.uMoonVisible.value = smoothstep(-height, -0.12, 0.0);
-    U.uGlow.value = 0.35 + 0.65 * Math.exp(-((height / 0.35) ** 2)); // 日出日落時，太陽那一側的霧特別亮
+    U.uSunVisible.value = smoothstep(height, -0.12, 0.0) * (1 - rain);
+    U.uMoonVisible.value = smoothstep(-height, -0.12, 0.0) * (1 - rain);
+    U.uGlow.value = (0.35 + 0.65 * Math.exp(-((height / 0.35) ** 2))) * (1 - 0.5 * rain); // 日出日落時，太陽那一側的霧特別亮
   }
 }
