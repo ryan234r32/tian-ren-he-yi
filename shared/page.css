@@ -1,0 +1,83 @@
+/* 共用：每個作品頁面的外觀（標題、狀態、進入按鈕） */
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  font-family: -apple-system, 'PingFang TC', 'Noto Sans TC', sans-serif;
+}
+canvas {
+  display: block;
+}
+#title {
+  position: fixed;
+  top: 24px;
+  left: 28px;
+  font-size: 22px;
+  font-weight: 700;
+}
+#title a {
+  color: inherit;
+  opacity: 0.6;
+  text-decoration: none;
+  margin-right: 10px;
+}
+#panel {
+  position: fixed;
+  left: 50%;
+  bottom: 32px;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  text-align: center;
+  pointer-events: none;
+  width: min(92vw, 720px);
+}
+#status {
+  font-size: 20px;
+  font-weight: 600;
+  background: rgba(255, 255, 255, 0.82);
+  color: #2b221d;
+  padding: 8px 18px;
+  border-radius: 999px;
+}
+#hint {
+  font-size: 15px;
+  opacity: 0.8;
+  line-height: 1.6;
+}
+#enter {
+  pointer-events: auto;
+  font: inherit;
+  font-size: 24px;
+  font-weight: 700;
+  color: #fff;
+  background: #e5484d;
+  border: 0;
+  border-radius: 999px;
+  padding: 18px 44px;
+  cursor: pointer;
+}
+#tools {
+  pointer-events: auto;
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+#tools button {
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  padding: 8px 14px;
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background: rgba(255, 255, 255, 0.82);
+  color: #2b221d;
+  cursor: pointer;
+}
+#tools button.on {
+  border-color: #e5484d;
+}

@@ -1,0 +1,7 @@
+天人合壹 As One
+
+使用的開放資源：
+- three.js（MIT 授權）https://threejs.org　授權全文見 vendor/three/LICENSE
+- 霞鶩文楷 TC（SIL Open Font License 1.1）https://github.com/lxgw/LxgwWenkaiTC　說明見 03-meridian/assets/fonts/字型出處.txt
+
+穴道的說明文字整理自傳統說法，是藝術作品的一部分，不是醫療建議。

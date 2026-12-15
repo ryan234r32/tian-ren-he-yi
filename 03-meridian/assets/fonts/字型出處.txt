@@ -1,0 +1,6 @@
+LXGWWenKaiTC-Medium-subset.woff
+  霞鶩文楷 TC（LXGW WenKai TC）Medium，v1.530，只保留作品用到的字。
+  Copyright 2022-2026 LXGW (https://github.com/lxgw/LxgwWenkaiTC)
+  Copyright 2020 The Klee Project Authors (https://github.com/fontworks-fonts/Klee)
+  授權：SIL Open Font License 1.1（https://openfontlicense.org）——可以免費使用、內嵌、再散布，但不能單獨販售字型本身。
+  改了作品裡的中文字之後，要重新製作這個檔：python3 -I 03-meridian/tools/make-font.py

@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>作品三：天人合壹</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="../shared/page.css" />
+    <style>
+      body {
+        background: #04051a;
+        color: #e8ecff;
+        /* 楷體：字型檔由 src/dial.js 的 loadFont() 載入 */
+        font-family: 'LXGW WenKai TC', 'Kaiti TC', 'BiauKai', 'PingFang TC', 'Noto Sans TC', sans-serif;
+      }
+      /* 拍宣傳照模式（網址加 ?poster=幾點）：把網頁上的字藏起來 */
+      body.poster #title,
+      body.poster #panel {
+        display: none;
+      }
+    </style>
+    <!-- 告訴瀏覽器 "three" 這個名字要去哪裡找 -->
+    <script type="importmap">
+      { "imports": { "three": "../vendor/three/three.module.js" } }
+    </script>
+  </head>
+  <body>
+    <div id="title">作品三：天人合壹</div>
+    <div id="panel">
+      <div id="status">…</div>
+      <button id="enter" hidden>走進天人合壹</button>
+      <div id="hint">桌面預覽：按 ←／→（或 A／D）、或按住滑鼠左右拖來轉身，面向哪一格就是哪個時辰。滑鼠移到鏡中人身上發光的圓圈停一下，可以打開穴道說明</div>
+    </div>
+    <script type="module" src="./src/main.js"></script>
+  </body>
+</html>
