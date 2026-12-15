@@ -20,7 +20,7 @@ import { SHICHEN, ELEMENTS, dutyIndex, centerHour, hourAngle, angleToDirection }
 import { BodySolver, JOINT_NAMES, fakeHandJoints } from './body.js';
 import { Figure, getRingTexture } from './figure.js';
 import { Lijiang } from './lijiang.js';
-import { Dial, Label, PointLabel, loadFont } from './dial.js';
+import { Dial, Label, PointLabel, loadFont, fontArrived } from './dial.js';
 import { ACUPOINTS } from './acupoints.js';
 
 // ───────── 設定：想改什麼先改這裡 ─────────
@@ -57,6 +57,15 @@ const sky = new Lijiang(scene, { lite });
 const dial = new Dial(scene, CONFIG.dialRadius);
 const label = new Label(scene); //           時辰文字牌（在鏡中人上方）
 const pointLabel = new PointLabel(scene); // 穴道說明牌（點開穴道時才出現）
+// 網路慢的時候，楷體可能比畫面晚到：到了之後把時辰盤和兩塊文字牌重畫一次
+fontArrived.then(
+  () => {
+    dial.draw();
+    label.index = -1; //     讓時辰牌以為內容變了，下一格就會重畫
+    pointLabel.text = ''; // 穴道牌也是
+  },
+  () => {}, // 字型載不到：維持系統的字
+);
 
 // ───────── 人 ─────────
 const body = new BodySolver({ minStandEye: CONFIG.minStandEye });

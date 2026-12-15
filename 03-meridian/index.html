@@ -20,6 +20,8 @@
       }
     </style>
     <!-- 告訴瀏覽器 "three" 這個名字要去哪裡找 -->
+    <!-- 提早開始下載楷體（跟程式同時下載，不用等程式跑到才開始） -->
+    <link rel="preload" href="./assets/fonts/LXGWWenKaiTC-Medium-subset.woff" as="font" type="font/woff" crossorigin />
     <script type="importmap">
       { "imports": { "three": "../vendor/three/three.module.js" } }
     </script>

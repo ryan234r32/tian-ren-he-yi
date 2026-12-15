@@ -14,12 +14,15 @@ const FONT_NAME = 'LXGW WenKai TC';
 const FONT_FILE = './assets/fonts/LXGWWenKaiTC-Medium-subset.woff';
 const FONT = `"${FONT_NAME}", "Kaiti TC", "BiauKai", "PingFang TC", "Noto Sans CJK TC", sans-serif`;
 
-// 畫字之前要先等字型載完（不然第一次畫出來的會是黑體）。最多等 4 秒，載不到就用系統的字
+// 畫字之前要先等字型載完（不然第一次畫出來的會是黑體）。最多等 4 秒，還沒到就先用系統的字開始，
+// 等字型真的到了（fontArrived），main.js 會把時辰盤和文字牌重畫一次
+export let fontArrived = Promise.resolve();
 export async function loadFont() {
   try {
     const face = new FontFace(FONT_NAME, `url(${FONT_FILE})`, { weight: '100 900' }); // 粗細只有一種，粗體也用它（不讓瀏覽器硬描粗，會糊）
     document.fonts.add(face);
-    await Promise.race([face.load(), new Promise((resolve) => setTimeout(resolve, 4000))]);
+    fontArrived = face.load();
+    await Promise.race([fontArrived, new Promise((resolve) => setTimeout(resolve, 4000))]);
   } catch {
     // 載不到就算了，用系統的字
   }

@@ -1,4 +1,4 @@
-天人合壹 As One
+天人合壹 Oneness
 
 使用的開放資源：
 - three.js（MIT 授權）https://threejs.org　授權全文見 vendor/three/LICENSE
